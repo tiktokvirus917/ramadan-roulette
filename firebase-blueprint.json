@@ -1,0 +1,273 @@
+{
+  "entities": {
+    "Tournament": {
+      "title": "Tournament",
+      "description": "The 64-participant single-elimination championship bracket state, active roulette pool, randomized pairing lock, and crowned champion.",
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["draft", "drawing", "active", "completed"],
+          "description": "Lifecycle phase of the 64-participant tournament."
+        },
+        "pendingMatchIndex": {
+          "type": "integer",
+          "description": "Locked Round-of-64 matchup index (0-31) waiting for its second paired competitor, or -1 when ready to randomly assign a new matchup."
+        },
+        "matches": {
+          "type": "object",
+          "description": "Structured map of all 63 single-elimination matches (R64_0..R64_31, R32_0..R32_15, R16_0..R16_7, QF_0..QF_3, SF_0..SF_1, FINAL_0)."
+        },
+        "champion": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Name of the crowned tournament champion displayed on the golden WINNER trophy."
+        },
+        "roulettePool": {
+          "type": "array",
+          "description": "Bounded list (max 64 items) of remaining participant names on the 3D roulette wheel."
+        },
+        "drawCount": {
+          "type": "integer",
+          "description": "Total number of competitors drawn and placed into the 64-seat bracket (0-64)."
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the tournament owner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the tournament record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last owner update."
+        }
+      },
+      "required": [
+        "status",
+        "pendingMatchIndex",
+        "matches",
+        "champion",
+        "roulettePool",
+        "drawCount",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Participant": {
+      "title": "Participant",
+      "description": "A permanently recorded participant placed into one of the 64 Round-of-64 bracket seats.",
+      "type": "object",
+      "properties": {
+        "tournamentId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent tournament document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Participant display name (supports Arabic, French, and English)."
+        },
+        "drawOrder": {
+          "type": "integer",
+          "description": "Sequential draw order from the 3D roulette (1-64)."
+        },
+        "matchIndex": {
+          "type": "integer",
+          "description": "Assigned Round-of-64 matchup index (0-31)."
+        },
+        "seatSide": {
+          "type": "string",
+          "enum": ["A", "B"],
+          "description": "Competitor slot inside the matchup (A = first drawn of pair, B = second drawn of pair)."
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner who recorded this participant."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when placed into the bracket."
+        }
+      },
+      "required": [
+        "tournamentId",
+        "name",
+        "drawOrder",
+        "matchIndex",
+        "seatSide",
+        "ownerUid",
+        "createdAt"
+      ]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Trusted owner/admin registry document storing zero PII (only display alias and role).",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["owner"],
+          "description": "Verified owner role."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Owner display name shown in the unlocked host badge."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the owner profile was registered."
+        }
+      },
+      "required": ["role", "displayName", "createdAt"]
+    },
+    "SeedingState": {
+      "title": "SeedingState",
+      "description": "Publicly verifiable 64-player power ranking, 8-pot grouping, cryptographic SHA-256 commitment, and certified 8x8 group assignments.",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string", "maxLength": 64 },
+        "phase": { "type": "string", "enum": ["ranking", "committed", "completed", "certified"] },
+        "rosterByRank": { "type": "object" },
+        "currentPot": { "type": "integer" },
+        "drawnRanks": { "type": "array" },
+        "groups": { "type": "object" },
+        "commitmentHash": { "type": "string", "maxLength": 64 },
+        "revealedSeed": { "type": "string", "maxLength": 64 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tournamentId",
+        "phase",
+        "rosterByRank",
+        "currentPot",
+        "drawnRanks",
+        "groups",
+        "commitmentHash",
+        "revealedSeed",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SeedingSecret": {
+      "title": "SeedingSecret",
+      "description": "Owner-only sealed cryptographic seed and pre-committed balanced allocation plan kept hidden from spectators until all 64 draws finish.",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string", "maxLength": 64 },
+        "seedHex": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "commitmentHash": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "allocationPlan": { "type": "object" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tournamentId",
+        "seedHex",
+        "commitmentHash",
+        "allocationPlan",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DrawLog": {
+      "title": "DrawLog",
+      "description": "Append-only sequential record of every Individual Group Roulette draw.",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string", "maxLength": 64 },
+        "sequence": { "type": "integer" },
+        "pot": { "type": "integer" },
+        "rank": { "type": "integer" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "group": { "type": "string", "enum": ["A", "B", "C", "D", "E", "F", "G", "H"] },
+        "seatInGroup": { "type": "integer" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tournamentId",
+        "sequence",
+        "pot",
+        "rank",
+        "name",
+        "group",
+        "seatInGroup",
+        "ownerUid",
+        "createdAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative audit trail recording draw commitments, re-draws with mandatory justification, certifications, and unlocks.",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string", "maxLength": 64 },
+        "action": { "type": "string", "enum": ["commit", "redraw", "certify", "unlock"] },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "commitmentHash": { "type": "string", "maxLength": 64 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tournamentId",
+        "action",
+        "reason",
+        "commitmentHash",
+        "actorUid",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/tournaments/{tournamentId}": {
+      "schema": { "$ref": "#/entities/Tournament" },
+      "description": "Publicly readable 64-participant tournament bracket state; writable strictly by the verified owner."
+    },
+    "/tournaments/{tournamentId}/participants/{participantId}": {
+      "schema": { "$ref": "#/entities/Participant" },
+      "description": "Publicly readable roster of drawn tournament participants; writable strictly by the verified owner."
+    },
+    "/tournaments/{tournamentId}/seeding/state": {
+      "schema": { "$ref": "#/entities/SeedingState" },
+      "description": "Publicly readable smart seeding progress, group allocations, commitment hash, and revealed seed post-draw."
+    },
+    "/tournaments/{tournamentId}/seeding/secret": {
+      "schema": { "$ref": "#/entities/SeedingSecret" },
+      "description": "Owner-only sealed cryptographic seed and pre-computed allocation plan."
+    },
+    "/tournaments/{tournamentId}/drawLogs/{logId}": {
+      "schema": { "$ref": "#/entities/DrawLog" },
+      "description": "Publicly readable, append-only sequential roulette draw history."
+    },
+    "/tournaments/{tournamentId}/auditLogs/{auditId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Publicly readable, strictly immutable fair-play audit trail."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Private owner registry readable only by the matching authenticated user and writable only by the bootstrapped owner."
+    }
+  }
+}
+

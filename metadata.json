@@ -1,0 +1,8 @@
+{
+  "name": "Royal Lion Roulette",
+  "description": "An interactive 3D golden roulette wheel spun by an animated lion mascot in a Moroccan desert sunset setting, with multilingual support and cinematic winner elimination.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

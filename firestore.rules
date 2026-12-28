@@ -1,0 +1,588 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Hardened Global Primitives
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedOwner() {
+      return isVerifiedEmail() && request.auth.token.email == 'virox48@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedOwner() || (
+        isVerifiedEmail() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Anti-Update-Gap & Volumetric Bounds)
+    // =========================================================================
+    function isValidRoulettePool(pool) {
+      return pool is list
+        && pool.size() <= 64
+        && (pool.size() == 0 || (pool[0] is string && pool[0].size() >= 1 && pool[0].size() <= 80));
+    }
+
+    function isValidTournament(data) {
+      return data.keys().hasAll([
+          'status',
+          'pendingMatchIndex',
+          'matches',
+          'champion',
+          'roulettePool',
+          'drawCount',
+          'ownerUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'status',
+          'pendingMatchIndex',
+          'matches',
+          'champion',
+          'roulettePool',
+          'drawCount',
+          'ownerUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.status is string
+        && data.status in ['draft', 'drawing', 'active', 'completed']
+        && data.pendingMatchIndex is int
+        && data.pendingMatchIndex >= -1
+        && data.pendingMatchIndex <= 31
+        && data.matches is map
+        && data.matches.size() <= 64
+        && data.champion is string
+        && data.champion.size() <= 80
+        && isValidRoulettePool(data.roulettePool)
+        && data.drawCount is int
+        && data.drawCount >= 0
+        && data.drawCount <= 64
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidParticipant(data, tournamentId) {
+      return data.keys().hasAll([
+          'tournamentId',
+          'name',
+          'drawOrder',
+          'matchIndex',
+          'seatSide',
+          'ownerUid',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'tournamentId',
+          'name',
+          'drawOrder',
+          'matchIndex',
+          'seatSide',
+          'ownerUid',
+          'createdAt'
+        ])
+        && isValidId(data.tournamentId)
+        && data.tournamentId == tournamentId
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.drawOrder is int
+        && data.drawOrder >= 1
+        && data.drawOrder <= 64
+        && data.matchIndex is int
+        && data.matchIndex >= 0
+        && data.matchIndex <= 31
+        && data.seatSide is string
+        && data.seatSide in ['A', 'B']
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdminDoc(data) {
+      return data.keys().hasAll(['role', 'displayName', 'createdAt'])
+        && data.keys().hasOnly(['role', 'displayName', 'createdAt'])
+        && data.role is string
+        && data.role == 'owner'
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDrawnRanks(ranks) {
+      return ranks is list
+        && ranks.size() <= 64
+        && (ranks.size() == 0 || (ranks[0] is int && ranks[0] >= 1 && ranks[0] <= 64));
+    }
+
+    function isValidGroupsMap(groups) {
+      return groups is map
+        && groups.keys().hasAll(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'])
+        && groups.keys().hasOnly(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'])
+        && groups.A is list && groups.A.size() <= 8
+        && groups.B is list && groups.B.size() <= 8
+        && groups.C is list && groups.C.size() <= 8
+        && groups.D is list && groups.D.size() <= 8
+        && groups.E is list && groups.E.size() <= 8
+        && groups.F is list && groups.F.size() <= 8
+        && groups.G is list && groups.G.size() <= 8
+        && groups.H is list && groups.H.size() <= 8;
+    }
+
+    function isValidSeedingState(data, tournamentId) {
+      return data.keys().hasAll([
+          'tournamentId',
+          'phase',
+          'rosterByRank',
+          'currentPot',
+          'drawnRanks',
+          'groups',
+          'commitmentHash',
+          'revealedSeed',
+          'ownerUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'tournamentId',
+          'phase',
+          'rosterByRank',
+          'currentPot',
+          'drawnRanks',
+          'groups',
+          'commitmentHash',
+          'revealedSeed',
+          'ownerUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.tournamentId)
+        && data.tournamentId == tournamentId
+        && data.phase is string
+        && data.phase in ['ranking', 'committed', 'completed', 'certified']
+        && data.rosterByRank is map
+        && data.rosterByRank.size() <= 64
+        && data.currentPot is int
+        && data.currentPot >= 1
+        && data.currentPot <= 8
+        && isValidDrawnRanks(data.drawnRanks)
+        && isValidGroupsMap(data.groups)
+        && data.commitmentHash is string
+        && (data.commitmentHash.size() == 0 || data.commitmentHash.size() == 64)
+        && data.revealedSeed is string
+        && (data.revealedSeed.size() == 0 || data.revealedSeed.size() == 64)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSeedingSecret(data, tournamentId) {
+      return data.keys().hasAll([
+          'tournamentId',
+          'seedHex',
+          'commitmentHash',
+          'allocationPlan',
+          'ownerUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'tournamentId',
+          'seedHex',
+          'commitmentHash',
+          'allocationPlan',
+          'ownerUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.tournamentId)
+        && data.tournamentId == tournamentId
+        && data.seedHex is string
+        && data.seedHex.size() == 64
+        && data.commitmentHash is string
+        && data.commitmentHash.size() == 64
+        && data.allocationPlan is map
+        && data.allocationPlan.size() == 64
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDrawLog(data, tournamentId) {
+      return data.keys().hasAll([
+          'tournamentId',
+          'sequence',
+          'pot',
+          'rank',
+          'name',
+          'group',
+          'seatInGroup',
+          'ownerUid',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'tournamentId',
+          'sequence',
+          'pot',
+          'rank',
+          'name',
+          'group',
+          'seatInGroup',
+          'ownerUid',
+          'createdAt'
+        ])
+        && isValidId(data.tournamentId)
+        && data.tournamentId == tournamentId
+        && data.sequence is int && data.sequence >= 1 && data.sequence <= 64
+        && data.pot is int && data.pot >= 1 && data.pot <= 8
+        && data.rank is int && data.rank >= 1 && data.rank <= 64
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.group is string && data.group in ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
+        && data.seatInGroup is int && data.seatInGroup >= 1 && data.seatInGroup <= 8
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data, tournamentId) {
+      return data.keys().hasAll([
+          'tournamentId',
+          'action',
+          'reason',
+          'commitmentHash',
+          'actorUid',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'tournamentId',
+          'action',
+          'reason',
+          'commitmentHash',
+          'actorUid',
+          'createdAt'
+        ])
+        && isValidId(data.tournamentId)
+        && data.tournamentId == tournamentId
+        && data.action is string
+        && data.action in ['commit', 'redraw', 'certify', 'unlock']
+        && data.reason is string
+        && data.reason.size() >= 1
+        && data.reason.size() <= 300
+        && data.commitmentHash is string
+        && data.commitmentHash.size() <= 64
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    // Startup connection check document
+    match /test/connection {
+      allow get: if true;
+      allow write: if false;
+    }
+
+    // Trusted Owner / Admin Registry (strictly isolated, zero blanket reads)
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isBootstrappedOwner());
+      allow list: if false;
+      allow create: if isBootstrappedOwner()
+        && isValidId(userId)
+        && isValidAdminDoc(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isBootstrappedOwner()
+        && isValidId(userId)
+        && isValidAdminDoc(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName']);
+      allow delete: if isBootstrappedOwner() && isValidId(userId);
+    }
+
+    // 64-Participant Championship Tournament State
+    match /tournaments/{tournamentId} {
+      // Public spectators can view the live championship bracket read-only
+      allow get: if isValidId(tournamentId);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidId(tournamentId)
+        && isValidTournament(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(tournamentId)
+        && isValidTournament(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && (
+          // Action 1: Update roulette pool only
+          incoming().diff(existing()).affectedKeys().hasOnly(['roulettePool', 'updatedAt']) ||
+          // Action 2: Place drawn competitor into bracket seat
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'pendingMatchIndex',
+            'matches',
+            'roulettePool',
+            'drawCount',
+            'updatedAt'
+          ]) ||
+          // Action 3: Advance match winner or crown champion
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'matches',
+            'champion',
+            'updatedAt'
+          ]) ||
+          // Action 4: Full tournament reset or certified seeding publish by owner
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'pendingMatchIndex',
+            'matches',
+            'champion',
+            'roulettePool',
+            'drawCount',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isSignedIn() && isValidId(tournamentId) && isAdmin();
+
+      // Permanently recorded Participants subcollection (Public Read · Owner-Only Write)
+      match /participants/{participantId} {
+        allow get: if isValidId(tournamentId) && isValidId(participantId);
+        // Public non-PII roster scoped cleanly to this parent tournamentId
+        allow list: if isValidId(tournamentId) && resource.data.tournamentId == tournamentId;
+
+        allow create: if isSignedIn()
+          && isValidId(tournamentId)
+          && isValidId(participantId)
+          && isValidParticipant(incoming(), tournamentId)
+          && incoming().createdAt == request.time
+          && isAdmin()
+          && existsAfter(/databases/$(database)/documents/tournaments/$(tournamentId));
+
+        allow update: if isSignedIn()
+          && isValidId(tournamentId)
+          && isValidId(participantId)
+          && isValidParticipant(incoming(), tournamentId)
+          && incoming().tournamentId == existing().tournamentId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && isAdmin()
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'matchIndex', 'seatSide']);
+
+        allow delete: if isSignedIn()
+          && isValidId(tournamentId)
+          && isValidId(participantId)
+          && isAdmin()
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+      }
+
+      // Smart Seeding & Fair Play Commitment State (Public Read · Phase-Locked Owner Write)
+      match /seeding/state {
+        allow get: if isValidId(tournamentId);
+        allow list: if false;
+
+        allow create: if isSignedIn()
+          && isValidId(tournamentId)
+          && isValidSeedingState(incoming(), tournamentId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isAdmin()
+          && existsAfter(/databases/$(database)/documents/tournaments/$(tournamentId));
+
+        allow update: if isSignedIn()
+          && isValidId(tournamentId)
+          && isValidSeedingState(incoming(), tournamentId)
+          && incoming().tournamentId == existing().tournamentId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isAdmin()
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+          && (
+            // Save Power Ranking edits only while in ranking phase
+            (
+              existing().phase == 'ranking'
+              && incoming().phase == 'ranking'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['rosterByRank', 'updatedAt'])
+            ) ||
+            // Commit cryptographic SHA-256 plan & start draw
+            (
+              existing().phase == 'ranking'
+              && incoming().phase == 'committed'
+              && incoming().commitmentHash.size() == 64
+              && incoming().revealedSeed == ''
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'phase',
+                'rosterByRank',
+                'currentPot',
+                'drawnRanks',
+                'groups',
+                'commitmentHash',
+                'revealedSeed',
+                'updatedAt'
+              ])
+            ) ||
+            // Record a spun group assignment (roster & commitment hash remain immutable!)
+            (
+              existing().phase == 'committed'
+              && incoming().phase in ['committed', 'completed']
+              && incoming().commitmentHash == existing().commitmentHash
+              && incoming().rosterByRank == existing().rosterByRank
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'phase',
+                'currentPot',
+                'drawnRanks',
+                'groups',
+                'revealedSeed',
+                'updatedAt'
+              ])
+            ) ||
+            // Pre-certification Re-Draw back to ranking (disallowed after 'certified')
+            (
+              existing().phase in ['committed', 'completed']
+              && incoming().phase == 'ranking'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'phase',
+                'currentPot',
+                'drawnRanks',
+                'groups',
+                'commitmentHash',
+                'revealedSeed',
+                'updatedAt'
+              ])
+            ) ||
+            // Certify completed 64-player draw & lock against casual edits
+            (
+              existing().phase == 'completed'
+              && incoming().phase == 'certified'
+              && incoming().drawnRanks.size() == 64
+              && incoming().commitmentHash == existing().commitmentHash
+              && incoming().diff(existing()).affectedKeys().hasOnly(['phase', 'updatedAt'])
+            ) ||
+            // Explicit documented admin unlock (certified -> completed)
+            (
+              existing().phase == 'certified'
+              && incoming().phase == 'completed'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['phase', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isSignedIn() && isValidId(tournamentId) && isAdmin();
+      }
+
+      // Owner-Only Sealed Cryptographic Seed & Allocation Plan (Hidden from Spectators)
+      match /seeding/secret {
+        allow get: if isSignedIn() && isValidId(tournamentId) && isAdmin();
+        allow list: if false;
+
+        allow create: if isSignedIn()
+          && isValidId(tournamentId)
+          && isValidSeedingSecret(incoming(), tournamentId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isAdmin()
+          && existsAfter(/databases/$(database)/documents/tournaments/$(tournamentId));
+
+        allow update: if isSignedIn()
+          && isValidId(tournamentId)
+          && isValidSeedingSecret(incoming(), tournamentId)
+          && incoming().tournamentId == existing().tournamentId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isAdmin()
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'seedHex',
+            'commitmentHash',
+            'allocationPlan',
+            'updatedAt'
+          ]);
+
+        allow delete: if isSignedIn() && isValidId(tournamentId) && isAdmin();
+      }
+
+      // Sequential Draw History Subcollection (Public Read · Append-Only During Draw)
+      match /drawLogs/{logId} {
+        allow get: if isValidId(tournamentId) && isValidId(logId);
+        allow list: if isValidId(tournamentId) && resource.data.tournamentId == tournamentId;
+
+        allow create: if isSignedIn()
+          && isValidId(tournamentId)
+          && isValidId(logId)
+          && isValidDrawLog(incoming(), tournamentId)
+          && incoming().createdAt == request.time
+          && isAdmin()
+          && existsAfter(/databases/$(database)/documents/tournaments/$(tournamentId));
+
+        allow update: if false;
+
+        allow delete: if isSignedIn()
+          && isValidId(tournamentId)
+          && isValidId(logId)
+          && isAdmin()
+          && exists(/databases/$(database)/documents/tournaments/$(tournamentId));
+      }
+
+      // Strictly Immutable Administrative Fair-Play Audit Log
+      match /auditLogs/{auditId} {
+        allow get: if isValidId(tournamentId) && isValidId(auditId);
+        allow list: if isValidId(tournamentId) && resource.data.tournamentId == tournamentId;
+
+        allow create: if isSignedIn()
+          && isValidId(tournamentId)
+          && isValidId(auditId)
+          && isValidAuditLog(incoming(), tournamentId)
+          && incoming().createdAt == request.time
+          && isAdmin()
+          && existsAfter(/databases/$(database)/documents/tournaments/$(tournamentId));
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}
+
